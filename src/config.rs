@@ -10,43 +10,34 @@ pub fn history_path() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".psh_history"))
 }
 
-/// Loads aliases from `~/.pshrc` (creates a starter file if it doesn't exist).
-pub fn load_aliases() -> HashMap<String, String> {
-    let mut aliases = HashMap::new();
-    let Some(path) = rc_path() else {
-        return aliases;
-    };
-
+/// Ensures `~/.pshrc` exists and returns its lines for execution.
+pub fn ensure_rc_file() -> Option<PathBuf> {
+    let path = rc_path()?;
     if !path.exists() {
-        let starter = "# Pulse Shell (psh) config\n# Example: alias gs=git status\n";
+        let starter = "# Pulse Shell (psh) config\n# Example: alias gs='git status'\n# Example: export EDITOR=code\n";
         let _ = fs::write(&path, starter);
-        return aliases;
     }
-
-    if let Ok(content) = fs::read_to_string(&path) {
-        for line in content.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((name, val)) = parse_alias_line(line) {
-                aliases.insert(name, val);
-            }
-        }
-    }
-    aliases
+    Some(path)
 }
 
 /// Parses `alias name=value` or `alias name='value'` / `alias name="value"`.
+/// Strips only a single matching outer pair of quotes so inner quotes stay intact.
 pub fn parse_alias_line(line: &str) -> Option<(String, String)> {
     let rest = line.strip_prefix("alias ")?.trim();
-    let (name, val) = rest.split_once('=')?;
+    let (name, raw_val) = rest.split_once('=')?;
     let name = name.trim().to_string();
-    let val = val.trim().trim_matches('\'').trim_matches('"').to_string();
+    let val = raw_val.trim();
+    let unquoted = if (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+        || (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+    {
+        &val[1..val.len() - 1]
+    } else {
+        val
+    };
     if name.is_empty() {
         return None;
     }
-    Some((name, val))
+    Some((name, unquoted.to_string()))
 }
 
 /// Expands the first token of a command if it matches an alias.
@@ -68,10 +59,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_alias_line() {
+    fn test_parse_alias_line_preserves_inner_quotes() {
         assert_eq!(
-            parse_alias_line("alias gs='git status'"),
-            Some(("gs".to_string(), "git status".to_string()))
+            parse_alias_line(r#"alias gc='git commit -m "wip"'"#),
+            Some(("gc".to_string(), r#"git commit -m "wip""#.to_string()))
         );
         assert_eq!(
             parse_alias_line("alias ll=dir"),

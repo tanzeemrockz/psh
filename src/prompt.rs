@@ -1,32 +1,78 @@
 use std::env;
+use std::path::Path;
 use std::process::Command;
 
-/// Builds a zsh-style prompt: `psh <dir> (<git-branch>*) > `
-pub fn build_prompt() -> String {
-    let dir = env::current_dir()
-        .map(|p| shorten_home(&p.display().to_string()))
-        .unwrap_or_else(|_| String::from("?"));
-
-    let git_info = get_git_info()
-        .map(|b| format!(" \x1b[32m({})\x1b[0m", b))
-        .unwrap_or_default();
-
-    format!("\x1b[36mpsh\x1b[0m \x1b[33m{}\x1b[0m{} \x1b[35m>\x1b[0m ", dir, git_info)
+pub struct PromptParts {
+    pub dir: String,
+    pub git_branch: Option<String>,
+    pub last_status: i32,
 }
 
-fn shorten_home(path: &str) -> String {
-    if let Some(home) = dirs::home_dir() {
-        let home_str = home.display().to_string();
-        if path.starts_with(&home_str) {
-            return path.replacen(&home_str, "~", 1);
+impl PromptParts {
+    /// Uncolored prompt passed to `rustyline::readline` so cursor width is exact.
+    pub fn plain(&self) -> String {
+        let status_part = if self.last_status != 0 {
+            format!("[{}] ", self.last_status)
+        } else {
+            String::new()
+        };
+        match &self.git_branch {
+            Some(b) => format!("{}psh {} ({}) > ", status_part, self.dir, b),
+            None => format!("{}psh {} > ", status_part, self.dir),
         }
     }
-    path.to_string()
+
+    /// Colored prompt returned by `Highlighter::highlight_prompt`.
+    pub fn colored(&self) -> String {
+        let status_part = if self.last_status != 0 {
+            format!("\x1b[31m[{}]\x1b[0m ", self.last_status)
+        } else {
+            String::new()
+        };
+        match &self.git_branch {
+            Some(b) => format!(
+                "{}\x1b[36mpsh\x1b[0m \x1b[33m{}\x1b[0m \x1b[32m({})\x1b[0m \x1b[35m>\x1b[0m ",
+                status_part, self.dir, b
+            ),
+            None => format!(
+                "{}\x1b[36mpsh\x1b[0m \x1b[33m{}\x1b[0m \x1b[35m>\x1b[0m ",
+                status_part, self.dir
+            ),
+        }
+    }
+}
+
+/// Builds the current prompt parts (directory shortened with `~` + git branch/dirty status).
+pub fn build_prompt_parts(last_status: i32) -> PromptParts {
+    let dir = env::current_dir()
+        .map(|p| shorten_home(&p))
+        .unwrap_or_else(|_| String::from("?"));
+
+    let git_branch = get_git_info();
+    PromptParts {
+        dir,
+        git_branch,
+        last_status,
+    }
+}
+
+pub fn shorten_home(path: &Path) -> String {
+    if let Some(home) = dirs::home_dir() {
+        if let Ok(rel) = path.strip_prefix(&home) {
+            let rel_str = rel.display().to_string();
+            return if rel_str.is_empty() {
+                "~".to_string()
+            } else {
+                format!("~{}{}", std::path::MAIN_SEPARATOR, rel_str)
+            };
+        }
+    }
+    path.display().to_string()
 }
 
 fn get_git_info() -> Option<String> {
     let branch_out = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .args(["--no-optional-locks", "rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .ok()?;
 
@@ -40,7 +86,7 @@ fn get_git_info() -> Option<String> {
     }
 
     let dirty = Command::new("git")
-        .args(["status", "--porcelain"])
+        .args(["--no-optional-locks", "status", "--porcelain"])
         .output()
         .ok()
         .map(|o| !o.stdout.is_empty())
@@ -50,5 +96,19 @@ fn get_git_info() -> Option<String> {
         Some(format!("{}*", branch))
     } else {
         Some(branch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_shorten_home_safe() {
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(shorten_home(&home), "~");
+            let sub = home.join("Desktop");
+            assert!(shorten_home(&sub).starts_with("~"));
+        }
     }
 }
