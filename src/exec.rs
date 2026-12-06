@@ -69,7 +69,7 @@ fn spawn_with_fallback(
     {
         let win_builtins = [
             "dir", "echo", "type", "copy", "move", "del", "ren", "mkdir", "rmdir", "ver", "set",
-            "cls", "findstr", "where",
+            "cls",
         ];
         if win_builtins.contains(&cmd.to_lowercase().as_str()) {
             return Command::new("cmd")
