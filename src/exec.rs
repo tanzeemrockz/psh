@@ -65,11 +65,12 @@ fn spawn_with_fallback(
     stdin: Stdio,
     stdout: Stdio,
 ) -> std::io::Result<Child> {
-    // On Windows, try direct executable first; if not found, fall back to `cmd /C`.
     #[cfg(target_os = "windows")]
     {
-        // Note: `Stdio` cannot be cloned, so we check if `cmd` is likely a Windows built-in or try direct first.
-        let win_builtins = ["dir", "echo", "type", "copy", "move", "del", "ren", "mkdir", "rmdir", "ver", "set"];
+        let win_builtins = [
+            "dir", "echo", "type", "copy", "move", "del", "ren", "mkdir", "rmdir", "ver", "set",
+            "cls", "findstr", "where",
+        ];
         if win_builtins.contains(&cmd.to_lowercase().as_str()) {
             return Command::new("cmd")
                 .arg("/C")
